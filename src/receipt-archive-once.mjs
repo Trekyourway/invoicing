@@ -1,0 +1,47 @@
+import crypto from 'node:crypto';
+import {readFile,writeFile} from 'node:fs/promises';
+import {decryptReceipt,opaquePaymentKey} from './receipt-crypto.mjs';
+import {decryptPrivateResult} from './private-result.mjs';
+
+const REQUEST_ID='45dc9334-4b4c-4c3f-ae78-8881e1dc7109';
+const SESSION_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxW6fvFAqFmNuvQsGpHQO\nIztfs2WDuD+VVNVkey6xPg349gkJl+q2f0n2h5rRPg8/NCAQH3KVFASUk+x9+x/R\nI2bWlYmRNv8mtG9iiNZX99vVs9tPqdIAfgT5SbOwltcMHf819RxeEeoq7HvwFdGQ\nGJVf7zJleI/vQyDbNIhYfpgtT7z5I8D8nYE+PNXsvkAJVYvN7Q452cp7afKEuxk7\n1IIP04LbBBJbJOAjKU/lTQRAbgAwEtD6xXt3urxwknlF+QZ19QHnFobUjStVjBuT\nU1y5aBPP8uV3GH2uJ0bG248t0i/HDXo3uK9Xp+fpZmN/DhS2+aoQ9ifuZORrLwZC\ngAxaYykoZy8BPzhhmrkKkpUh05FOCiRM/rVJf6+9kFCoM4U//pAjpKOi7zuYuxTt\nlxI7Qu91Xw+Cl35IxLs1pgEQb5DbgpkUSyycX/YJcKPn76UohHqg8OzEH4rcASdD\n6KsM0MYveL6wVHYjG6JmyHqXPNSziROaRI+4negAZDIBAgMBAAE=\n-----END PUBLIC KEY-----";
+const MAX=20*1024*1024;
+const env=process.env;
+// One-time, owner-requested readback. No createDoc, no mail, no payment changes.
+if(env.GITHUB_REPOSITORY!=='Trekyourway/invoicing'||env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_EVENT_NAME!=='push')throw Error('untrusted_run');
+try {
+  const key=Buffer.from(env.RECEIPT_PRIVATE_KEY_B64||'','base64').toString('utf8');
+  const request=JSON.parse(await readFile(new URL('../requests/'+REQUEST_ID+'.enc.json',import.meta.url),'utf8'));
+  if(request.id!==REQUEST_ID)throw Error('wrong_request');
+  const payment=decryptReceipt(request,key);
+  const stateKey=opaquePaymentKey(payment,key);
+  const state=JSON.parse(await readFile(new URL('../receipts/state/'+stateKey+'.json',import.meta.url),'utf8'));
+  if(!['ISSUED','ISSUED_CHECK_DELIVERY'].includes(state.status))throw Error('not_issued');
+  const doc=decryptPrivateResult(state.private_result,key);
+  if(!doc.documentNumber||!doc.pdfUrl)throw Error('missing_document_metadata');
+  let url=new URL(doc.pdfUrl), response;
+  for(let i=0;i<4;i++){
+    if(url.protocol!=='https:'||url.username||url.password||!(url.hostname==='ezcount.co.il'||url.hostname.endsWith('.ezcount.co.il')))throw Error('unsafe_pdf_host');
+    response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(20000)});
+    if(response.status>=300&&response.status<400){url=new URL(response.headers.get('location'),url);continue;}
+    break;
+  }
+  if(!response?.ok||Number(response.headers.get('content-length'))>MAX)throw Error('pdf_download_failed');
+  const chunks=[];let total=0;
+  for await(const chunk of response.body){total+=chunk.length;if(total>MAX)throw Error('pdf_too_large');chunks.push(Buffer.from(chunk));}
+  const pdf=Buffer.concat(chunks);
+  if(pdf.subarray(0,5).toString()!=='%PDF-'||!pdf.subarray(-2048).includes(Buffer.from('%%EOF')))throw Error('not_pdf');
+  // All document metadata and bytes are encrypted locally BEFORE artifact upload.
+  // The matching private key remains in the private, temporary requesting workspace.
+  const k=crypto.randomBytes(32),iv=crypto.randomBytes(12);
+  const cipher=crypto.createCipheriv('aes-256-gcm',k,iv);
+  cipher.setAAD(Buffer.from(REQUEST_ID));
+  const payload=JSON.stringify({request_id:REQUEST_ID,document_number:doc.documentNumber,sha256:crypto.createHash('sha256').update(pdf).digest('hex'),pdf_base64:pdf.toString('base64')});
+  const ciphertext=Buffer.concat([cipher.update(payload,'utf8'),cipher.final()]);
+  await writeFile('receipt-export.enc.json',JSON.stringify({version:1,id:REQUEST_ID,key:crypto.publicEncrypt({key:SESSION_PUBLIC_KEY,oaepHash:'sha256'},k).toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),ciphertext:ciphertext.toString('base64')}),{mode:0o600});
+  console.log(JSON.stringify({readback:'encrypted',documents_issued:0}));
+} catch {
+  // Never allow URL, document metadata or private data into the public logs.
+  console.error('readback_failed_without_issuance');
+  process.exitCode=1;
+}
