@@ -4,6 +4,11 @@ on:
     branches: [main]
     paths: ['.github/workflows/ledger-reconcile.yml', 'src/ledger-reconcile-once.mjs']
   workflow_dispatch:
+    inputs:
+      archive_request_id:
+        description: 'Optional opaque issued request UUID for encrypted PDF recovery'
+        required: false
+        type: string
   schedule:
     - cron: '17 * * * *'
 permissions:
@@ -25,6 +30,7 @@ jobs:
           node-version: '22'
       - name: Reconcile issued receipts without invoking HYP
         env:
+          ARCHIVE_REQUEST_ID: ${{ inputs.archive_request_id || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REF: ${{ github.ref }}
@@ -34,3 +40,11 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
         run: node src/ledger-reconcile-once.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-receipt-readbacks
+          path: receipt-readbacks/*.enc.json
+          if-no-files-found: ignore
+          retention-days: 1

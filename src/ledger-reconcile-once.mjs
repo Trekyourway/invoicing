@@ -2,6 +2,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import {decryptReceipt,opaquePaymentKey} from './receipt-crypto.mjs';
 import {accessToken,syncToLedger} from './ledger-sync.mjs';
 import {decryptPrivateResult} from './private-result.mjs';
+import {writeReceiptReadback} from './receipt-readback.mjs';
 
 const env=process.env;
 if(env.GITHUB_REPOSITORY!=='Trekyourway/invoicing'||env.GITHUB_REF!=='refs/heads/main')throw Error('untrusted_repository_ref');
@@ -39,6 +40,10 @@ for(const file of files){
     if(!numberAvailable||!pdfAvailable)metadataMissing++;
     // Queue UUID is already public/opaque. Only presence flags, never actual document metadata.
     if(metadataAudit)console.log(JSON.stringify({request_id:envelope.id,receipt_status:state.status,document_number_available:numberAvailable,pdf_available:pdfAvailable,email_acknowledged:state.email_acknowledged===true}));
+    if(env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.ARCHIVE_REQUEST_ID===envelope.id&&payment.archive_public_key&&numberAvailable){
+      try{const result=await writeReceiptReadback({requestId:envelope.id,publicKey:payment.archive_public_key,documentNumber:privateDoc.documentNumber,pdfUrl:privateDoc.pdfUrl});console.log(JSON.stringify({request_id:envelope.id,archive_readback:'ENCRYPTED',...result}));}
+      catch{console.log(JSON.stringify({request_id:envelope.id,archive_readback:'PENDING'}));}
+    }
     if(!configured)continue;
     const result=await syncToLedger({payment,key,provider:{...privateDoc,emailAcknowledged:state.email_acknowledged===true},token});
     if(result.kind==='inserted'||result.kind==='enriched'||result.kind==='reconciled_existing')updated++;else unchanged++;

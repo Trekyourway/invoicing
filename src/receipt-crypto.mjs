@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {validateArchivePublicKey} from './receipt-readback.mjs';
 
 const METHODS = new Set(['other','bit','paybox','bank_transfer']);
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -21,6 +22,9 @@ export function validateReceiptInput(raw) {
     owner_confirmed_received: raw.owner_confirmed_received === true,
     owner_authorizes_issue: raw.owner_authorizes_issue === true,
   };
+  // A service recipient is a separate operational field, never the legal HYP addressee.
+  if(raw.client_name){p.client_name=clean(raw.client_name,180);if(!p.client_name)throw Error('Invalid client name');}
+  if(raw.archive_public_key)p.archive_public_key=validateArchivePublicKey(raw.archive_public_key);
   if(!p.owner_confirmed_received || !p.owner_authorizes_issue) throw new Error('Owner must explicitly confirm paid and authorize issuing');
   if(!p.customer_name || !EMAIL.test(p.customer_email) || !p.description) throw new Error('Customer name, email and description are required');
   if(!Number.isFinite(p.amount_ils) || p.amount_ils <= 0 || p.amount_ils > MAX_AMOUNT || Math.abs(p.amount_ils*100 - Math.round(p.amount_ils*100)) > 1e-7) throw new Error('Invalid amount');

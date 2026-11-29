@@ -93,3 +93,20 @@ test('API upsert verifies after write and never sends HYP createDoc',async()=>{
   assert.equal(calls.filter(x=>x.method==='POST').length,1);
   assert.ok(calls.every(x=>x.url.startsWith('https://sheets.googleapis.com/')));
 });
+
+test('extended ledger preserves legal addressee and independent service client, number and archived link',()=>{
+ const values=original();
+ values[0].push('שם הלקוח','מספר קבלה','קובץ קבלה (Drive)');
+ const archiveDriveUrl='https://drive.google.com/file/d/mock-file/view';
+ const p={...payment,client_name:'Customer person'};
+ const enriched=plan({values,payment:p,provider:{documentNumber:'987',archiveDriveUrl,emailAcknowledged:true}});
+ assert.deepEqual(enriched.requests.map(r=>r.updateCells.range.startColumnIndex),[5,9,10,11,12]);
+ assert.equal(enriched.requests[2].updateCells.rows[0].values[0].userEnteredValue.stringValue,'Customer person');
+ assert.equal(values[2][4],company);
+ for(const request of enriched.requests){const u=request.updateCells;values[2][u.range.startColumnIndex]=u.rows[0].values[0].userEnteredValue.stringValue??u.rows[0].values[0].userEnteredValue.numberValue;}
+ assert.equal(plan({values,payment:p,provider:{documentNumber:'987',archiveDriveUrl,emailAcknowledged:true}}).kind,'already_synced');
+ assert.throws(()=>plan({values,payment:{...p,client_name:'Another person'},provider:{documentNumber:'987'}}),/ledger_metadata_conflict/);
+ const insert=plan({values,key:'b'.repeat(64),payment:{...p,customer_name:'Another company',source_reference:'new-reference',amount_ils:100},provider:{documentNumber:'XYZ',archiveDriveUrl}});
+ assert.equal(insert.requests[1].updateCells.range.endColumnIndex,13);
+ assert.equal(insert.requests[1].updateCells.rows[0].values[10].userEnteredValue.stringValue,'Customer person');
+});
