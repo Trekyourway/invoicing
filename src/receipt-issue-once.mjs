@@ -3,6 +3,7 @@ import {executeReceipt} from './receipt-executor.mjs';
 import {createGitHubState} from './gh-receipt-state.mjs';
 import {createDocPayload,issueAtProvider} from './hyp.mjs';
 import {accessToken,syncToLedger} from './ledger-sync.mjs';
+import {writeReceiptReadback} from './receipt-readback.mjs';
 
 const env=process.env;
 if(env.HYP_ENV!=='production'||env.HYP_ENABLE_LIVE!=='YES'||env.HYP_ALLOW_PRODUCTION!=='YES')throw new Error('Production explicitly disabled');
@@ -26,6 +27,14 @@ for(const file of files) {
     preflight:async p=>createDocPayload(p,env),
     provider:async p=>issueAtProvider(p,{environment:env}),
     onIssued:async({payment,key,provider})=>{
+      // Export only after the durable issuance state. The readback recipient
+      // is bound inside this explicitly authorized encrypted payment request.
+      if(payment.archive_public_key){
+        try{
+          const readback=await writeReceiptReadback({requestId:req.id,publicKey:payment.archive_public_key,documentNumber:provider.document_number,pdfUrl:provider.pdf_url});
+          console.log(JSON.stringify({request_id:req.id,archive_readback:'ENCRYPTED',...readback}));
+        }catch{console.log(JSON.stringify({request_id:req.id,archive_readback:'PENDING'}));}
+      }
       if(!payment.payment_date.startsWith('2026-'))return {kind:'other_year_not_synced'};
       const token=await accessToken(env);
       if(!token)return {kind:'not_configured'};

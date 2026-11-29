@@ -12,7 +12,7 @@ test('read-only reconciliation audits exact API output presence without exposing
   const dir=await mkdtemp(join(tmpdir(),'yourway-ledger-audit-'));
   try {
     await mkdir(join(dir,'src'));await mkdir(join(dir,'requests'));
-    for(const name of ['ledger-reconcile-once.mjs','receipt-crypto.mjs','private-result.mjs','ledger-sync.mjs'])await copyFile(new URL('../src/'+name,import.meta.url),join(dir,'src',name));
+    for(const name of ['ledger-reconcile-once.mjs','receipt-crypto.mjs','private-result.mjs','ledger-sync.mjs','receipt-readback.mjs'])await copyFile(new URL('../src/'+name,import.meta.url),join(dir,'src',name));
     const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
     const p={customer_name:'SYNTHETIC_CLIENT',customer_email:'synthetic@example.test',description:'Synthetic',payment_method:'bit',payment_date:'2026-11-29',amount_ils:100,owner_confirmed_received:true,owner_authorizes_issue:true};
     const request=encryptReceipt(p,publicKey),key=opaquePaymentKey(decryptReceipt(request,privateKey),privateKey);

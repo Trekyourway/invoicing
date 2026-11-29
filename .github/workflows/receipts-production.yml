@@ -37,3 +37,10 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
         run: node src/receipt-issue-once.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-receipt-readbacks
+          path: receipt-readbacks/*.enc.json
+          if-no-files-found: ignore
+          retention-days: 1
