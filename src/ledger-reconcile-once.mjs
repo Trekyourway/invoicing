@@ -39,9 +39,9 @@ for(const file of files){
     if(pdfAvailable)pdfLinksSaved++;
     if(!numberAvailable||!pdfAvailable)metadataMissing++;
     // Queue UUID is already public/opaque. Only presence flags, never actual document metadata.
-    if(metadataAudit)console.log(JSON.stringify({request_id:envelope.id,receipt_status:state.status,document_number_available:numberAvailable,pdf_available:pdfAvailable,email_acknowledged:state.email_acknowledged===true}));
+    if(metadataAudit)console.log(JSON.stringify({request_id:envelope.id,receipt_status:state.status,document_number_available:numberAvailable,document_uuid_available:/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(privateDoc.documentId||'')),pdf_available:pdfAvailable,email_acknowledged:state.email_acknowledged===true}));
     if(env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.ARCHIVE_REQUEST_ID===envelope.id&&payment.archive_public_key&&numberAvailable){
-      try{const result=await writeReceiptReadback({requestId:envelope.id,publicKey:payment.archive_public_key,documentNumber:privateDoc.documentNumber,pdfUrl:privateDoc.pdfUrl});console.log(JSON.stringify({request_id:envelope.id,archive_readback:'ENCRYPTED',...result}));}
+      try{const result=await writeReceiptReadback({requestId:envelope.id,publicKey:payment.archive_public_key,documentNumber:privateDoc.documentNumber,documentId:privateDoc.documentId,pdfUrl:privateDoc.pdfUrl});console.log(JSON.stringify({request_id:envelope.id,archive_readback:'ENCRYPTED',...result}));}
       catch{console.log(JSON.stringify({request_id:envelope.id,archive_readback:'PENDING'}));}
     }
     if(!configured)continue;

@@ -110,3 +110,21 @@ test('extended ledger preserves legal addressee and independent service client, 
  assert.equal(insert.requests[1].updateCells.range.endColumnIndex,13);
  assert.equal(insert.requests[1].updateCells.rows[0].values[10].userEnteredValue.stringValue,'Customer person');
 });
+
+test('dedicated UUID column is populated by verified provider metadata, not guessed',()=>{
+ const values=original();
+ values[0].push('שם הלקוח','מספר קבלה','קובץ קבלה (Drive)','מזהה מסמך HYP (UUID)');
+ const docId='22222222-3333-4444-8555-666666666666';
+ const p={...payment,client_name:'Example Client'};
+ const provider={documentNumber:'987',documentId:docId,emailAcknowledged:true};
+ const done=plan({values,payment:p,provider});
+ const uuidUpdate=done.requests.find(r=>r.updateCells?.range.startColumnIndex===13);
+ assert.equal(uuidUpdate.updateCells.rows[0].values[0].userEnteredValue.stringValue,docId);
+ const missing=plan({values,payment:p,provider:{documentNumber:'987',documentId:'unverified'}});
+ assert.ok(!missing.requests.some(r=>r.updateCells?.range.startColumnIndex===13));
+ values[2][13]='33333333-4444-4555-8666-777777777777';
+ assert.throws(()=>plan({values,payment:p,provider}),/ledger_metadata_conflict/);
+ values[2][13]='';
+ const added=plan({values,payment:{...p,customer_name:'Example New Company',source_reference:'example-new',amount_ils:101},provider});
+ assert.equal(added.requests[1].updateCells.rows[0].values[13].userEnteredValue.stringValue,docId);
+});

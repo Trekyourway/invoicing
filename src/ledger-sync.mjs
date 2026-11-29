@@ -5,6 +5,7 @@ export const LEDGER_TAB='הכנסות והוצאות BIT/PAYBOX 2026';
 export const SYNC_MARKER='HYP_SYNC_ID:';
 const HEADERS=['תאריך הכנסה','הערות','קטגוריה','פרטים נוספים','גורם','קבלה','אמצעי','סכום (₪)','סוג פעולה','הערות קבלה'];
 const EXTRA_HEADERS=['שם הלקוח','מספר קבלה','קובץ קבלה (Drive)'];
+const UUID_HEADER='מזהה מסמך HYP (UUID)';
 const METHODS={bit:'Bit',paybox:'PayBox',bank_transfer:'העברה בנקאית',other:'אחר'};
 const cell=value=>({userEnteredValue:typeof value==='number'?{numberValue:value}:{stringValue:String(value)}});
 const formula=value=>({userEnteredValue:{formulaValue:value}});
@@ -30,12 +31,13 @@ function normalizeInputs(p,key){
 }
 const noteContains=(row,token)=>norm(row?.[9]).includes(token);
 const documentNo=p=>/^[\w-]{1,60}$/.test(String(p.documentNumber||''))?String(p.documentNumber):'';
+const documentUuid=p=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(p.documentId||''))?String(p.documentId).toLowerCase():'';
 const driveLink=p=>{
   try{const u=new URL(p.archiveDriveUrl);return u.protocol==='https:'&&u.hostname==='drive.google.com'&&/^\/file\/d\/[\w-]+\/view$/.test(u.pathname)?u.href:'';}catch{return '';}
 };
-function extraRequests(sheetId,index,row,payment,provider,extended){
+function extraRequests(sheetId,index,row,payment,provider,extended,hasUuid){
   if(!extended)return [];
-  const metadata=[norm(payment.client_name),documentNo(provider),driveLink(provider)];
+  const metadata=[norm(payment.client_name),documentNo(provider),driveLink(provider),...(hasUuid?[documentUuid(provider)]:[])];
   const requests=[];
   for(let i=0;i<metadata.length;i++){
     const value=metadata[i],current=norm(row[10+i]);
@@ -46,7 +48,7 @@ function extraRequests(sheetId,index,row,payment,provider,extended){
   return requests;
 }
 const rowMatches=(row,v)=>norm(row[0])===v.date&&norm(row[4])===v.name&&norm(row[6])===v.method&&amount(row[7])===v.amount;
-// Update receipt evidence in F and J, and fill verified K:M separately. Never alter the payment amount, payer, method or summaries.
+// Update receipt evidence in F and J, and fill verified K:N separately. Never alter the payment amount, payer, method or summaries.
 function updateExisting(sheetId,index,oldNote,newNote){
   return [
     {updateCells:{range:grid(sheetId,index,5),rows:[{values:[cell(1)]}],fields:'userEnteredValue'}},
@@ -59,6 +61,8 @@ export function planLedgerUpsert({values,payment,key,sheetId,provider={}}){
   if(!Array.isArray(values)||!HEADERS.every((h,i)=>norm(values[0]?.[i])===h))throw Error('ledger_schema_mismatch');
   const extended=EXTRA_HEADERS.every((h,i)=>norm(values[0]?.[10+i])===h);
   if(!extended&&values[0]?.slice(10,13).some(x=>norm(x)))throw Error('ledger_extended_schema_mismatch');
+  const hasUuid=norm(values[0]?.[13])===UUID_HEADER;
+  if(norm(values[0]?.[13])&&!hasUuid||hasUuid&&!extended)throw Error('ledger_uuid_schema_mismatch');
   const summaries=values.map((r,i)=>norm(r?.[6])==='סה״כ'?i:-1).filter(i=>i>=0);
   if(summaries.length!==1||summaries[0]<2)throw Error('ledger_totals_missing_or_ambiguous');
   const summary=summaries[0];
@@ -73,7 +77,7 @@ export function planLedgerUpsert({values,payment,key,sheetId,provider={}}){
     const note=norm(values[index][9]);
     const enriched=makeNote();
     const append=enriched.split(' | ').filter(s=>!note.includes(s)).join(' | ');
-    const extras=extraRequests(sheetId,index,values[index],payment,provider,extended);
+    const extras=extraRequests(sheetId,index,values[index],payment,provider,extended,hasUuid);
     return {kind:append||extras.length?'enriched':'already_synced',requests:[...(append?updateExisting(sheetId,index,note,append):[]),...extras]};
   }
   const candidates=rows.map((row,i)=>rowMatches(row,v)?i+1:-1).filter(i=>i>=0);
@@ -81,7 +85,7 @@ export function planLedgerUpsert({values,payment,key,sheetId,provider={}}){
   if(candidates.length===1){
     const index=candidates[0],row=values[index];
     if(norm(row[5])!=='1'||!norm(row[9]).includes('קבלה'))throw Error('unverified_existing_income');
-    return {kind:'reconciled_existing',requests:[...updateExisting(sheetId,index,norm(row[9]),makeNote()),...extraRequests(sheetId,index,row,payment,provider,extended)]};
+    return {kind:'reconciled_existing',requests:[...updateExisting(sheetId,index,norm(row[9]),makeNote()),...extraRequests(sheetId,index,row,payment,provider,extended,hasUuid)]};
   }
   if(values.slice(summary+1).some((r,i)=>norm(r?.[6])==='סה״כ'))throw Error('multiple_totals');
   const summaryMethods=[];
@@ -94,6 +98,7 @@ export function planLedgerUpsert({values,payment,key,sheetId,provider={}}){
   const note=makeNote();
   const incoming=[v.date,'עסקי','ליווי / הדרכת AI',norm(payment.description),v.name,1,v.method,v.amount,'הכנסה',note];
   if(extended)incoming.push(norm(payment.client_name),documentNo(provider),driveLink(provider));
+  if(hasUuid)incoming.push(documentUuid(provider));
   const requests=[
     {insertDimension:{range:{sheetId,dimension:'ROWS',startIndex:summary,endIndex:summary+1},inheritFromBefore:true}},
     {updateCells:{range:{sheetId,startRowIndex:summary,endRowIndex:summary+1,startColumnIndex:0,endColumnIndex:incoming.length},rows:[{values:incoming.map(cell)}],fields:'userEnteredValue'}},
@@ -148,7 +153,7 @@ export async function syncToLedger({payment,key,provider={},token,fetchFn=fetch}
   if(meta.spreadsheetId!==LEDGER_ID)throw Error('wrong_spreadsheet');
   const target=meta.sheets?.filter(s=>s.properties?.title===LEDGER_TAB);
   if(target?.length!==1)throw Error('ledger_tab_not_found');
-  const range=encodeURIComponent("'"+LEDGER_TAB+"'!A1:M1000");
+  const range=encodeURIComponent("'"+LEDGER_TAB+"'!A1:N1000");
   const data=await jsonRequest(fetchFn,base+'/values/'+range+'?valueRenderOption=UNFORMATTED_VALUE',{headers});
   const plan=planLedgerUpsert({values:data.values,payment,key,sheetId:target[0].properties.sheetId,provider});
   if(plan.requests.length){

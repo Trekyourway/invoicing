@@ -6,4 +6,4 @@ if(!artifact||!key||!requestId||!outputDir)throw Error('Usage: node scripts/unpa
 const result=decryptReadback(JSON.parse(await readFile(artifact,'utf8')),await readFile(key,'utf8'),requestId);
 await mkdir(outputDir,{recursive:true,mode:0o700});
 if(result.pdf.length)await writeFile(join(outputDir,'receipt-'+result.documentNumber+'.pdf'),result.pdf,{mode:0o600});
-console.log(JSON.stringify({document_number:result.documentNumber,pdf_available:result.pdf.length>0,pdf_issue:result.pdfIssue,sha256:result.sha256}));
+console.log(JSON.stringify({document_number:result.documentNumber,document_uuid:result.documentId,pdf_available:result.pdf.length>0,pdf_issue:result.pdfIssue,sha256:result.sha256}));
