@@ -16,7 +16,7 @@ test('official provider document metadata is encrypted before public state persi
   assert.equal(decoded.pdfUrl,result.pdf_url);
 });
 test('tampering with ciphertext is rejected',()=>{
-  const e=encryptPrivateResult(result,privateKey);e.tag='A'+e.tag.slice(1);
+  const e=encryptPrivateResult(result,privateKey);e.tag=(e.tag[0]==='A'?'B':'A')+e.tag.slice(1);
   assert.throws(()=>decryptPrivateResult(e,privateKey));
 });
 test('non-EZcount PDF links are not persisted',()=>{
