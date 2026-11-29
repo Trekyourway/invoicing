@@ -28,14 +28,14 @@ test('archive key is bound to encrypted owner request; readback is encrypted wit
  const encrypted=encryptReceipt(raw,keyPair.publicKey,{uuid});const payment=decryptReceipt(encrypted,keyPair.privateKey);assert.equal(payment.customer_name,raw.customer_name);assert.equal(payment.client_name,raw.client_name);
  const dir=await mkdtemp(join(tmpdir(),'receipt-readback-'));
  try{
-  const status=await writeReceiptReadback({requestId:uuid,publicKey:payment.archive_public_key,documentNumber:'TEST123',pdfUrl:url,outputDir:dir,fetchFn:async()=>new Response(pdf)});
+  const status=await writeReceiptReadback({requestId:uuid,publicKey:payment.archive_public_key,documentNumber:'TEST123',documentId:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',pdfUrl:url,outputDir:dir,fetchFn:async()=>new Response(pdf)});
   assert.equal(status.pdf_available,true);
   const envelope=JSON.parse(await readFile(join(dir,uuid+'.enc.json'),'utf8'));
-  const stringified=JSON.stringify(envelope); assert.ok(!stringified.includes('TEST123')&&!stringified.includes(url)&&!stringified.includes(pdf.toString('base64')));
+  const stringified=JSON.stringify(envelope); assert.ok(!stringified.includes('TEST123')&&!stringified.includes('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')&&!stringified.includes(url)&&!stringified.includes(pdf.toString('base64')));
   const verified=decryptReadback(envelope,keyPair.privateKey,uuid);
-  assert.equal(verified.documentNumber,'TEST123');assert.deepEqual(verified.pdf,pdf);assert.throws(()=>decryptReadback(envelope,keyPair.privateKey,crypto.randomUUID()),/wrong_archive_request/);
+  assert.equal(verified.documentNumber,'TEST123');assert.equal(verified.documentId,'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');assert.deepEqual(verified.pdf,pdf);assert.throws(()=>decryptReadback(envelope,keyPair.privateKey,crypto.randomUUID()),/wrong_archive_request/);
   const partial=await writeReceiptReadback({requestId:uuid,publicKey:payment.archive_public_key,documentNumber:'TEST123',pdfUrl:url,outputDir:dir,fetchFn:async()=>new Response('',{status:404})});
   assert.equal(partial.pdf_available,false);
-  assert.equal(decryptReadback(JSON.parse(await readFile(join(dir,uuid+'.enc.json'),'utf8')),keyPair.privateKey,uuid).pdf.length,0);
+  const legacy=decryptReadback(JSON.parse(await readFile(join(dir,uuid+'.enc.json'),'utf8')),keyPair.privateKey,uuid);assert.equal(legacy.pdf.length,0);assert.equal(legacy.documentId,'');
  }finally{await rm(dir,{recursive:true,force:true});}
 });

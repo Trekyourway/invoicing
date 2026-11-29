@@ -31,7 +31,7 @@ for(const file of files) {
       // is bound inside this explicitly authorized encrypted payment request.
       if(payment.archive_public_key){
         try{
-          const readback=await writeReceiptReadback({requestId:req.id,publicKey:payment.archive_public_key,documentNumber:provider.document_number,pdfUrl:provider.pdf_url});
+          const readback=await writeReceiptReadback({requestId:req.id,publicKey:payment.archive_public_key,documentNumber:provider.document_number,documentId:provider.document_id,pdfUrl:provider.pdf_url});
           console.log(JSON.stringify({request_id:req.id,archive_readback:'ENCRYPTED',...readback}));
         }catch{console.log(JSON.stringify({request_id:req.id,archive_readback:'PENDING'}));}
       }
@@ -40,6 +40,7 @@ for(const file of files) {
       if(!token)return {kind:'not_configured'};
       return syncToLedger({payment,key,provider:{
         documentNumber:provider.document_number,
+        documentId:provider.document_id,
         pdfUrl:provider.pdf_url,
         emailAcknowledged:provider.email_acknowledged
       },token});
