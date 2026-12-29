@@ -4,8 +4,8 @@ import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {launch} from 'puppeteer-core';
 import {startFakeBank,op} from './fixtures/fake-discount.mjs';
-import {readDiscountOperations,loginState,DISCOUNT_ORIGIN} from '../src/bank/discount-client.mjs';
-import {isAllowedRequest,PHASES} from '../src/bank/request-guard.mjs';
+import {readDiscountOperations,waitForLogin,loginState,DISCOUNT_ORIGIN} from '../src/bank/discount-client.mjs';
+import {isAllowedRequest,phaseAfterNavigation,PHASES} from '../src/bank/request-guard.mjs';
 import {incomingCredits} from '../src/bank/credits.mjs';
 import {openSealed,sealForReader} from '../src/bank/envelope.mjs';
 import {readerConfig,runReader} from '../src/bank/run.mjs';
@@ -25,7 +25,8 @@ test('real browser: signs in once, reads, and every action after sign-in is bloc
     assert.equal(bank.hits.filter(h=>h.path==='/signin').length,1);
     const firstRead=bank.hits.findIndex(h=>h.path.startsWith('/Titan/'));
     assert.ok(firstRead>0);
-    assert.ok(bank.hits.slice(firstRead).every(h=>h.method==='GET'&&h.path.startsWith('/Titan/gatewayAPI/')),'only the two read addresses');
+    assert.ok(bank.hits.slice(firstRead).every(h=>h.method==='GET'&&h.path.startsWith('/Titan/gatewayAPI/')),'only the two read addresses: '+bank.hits.map(h=>h.method+' '+h.path).join(', '));
+    assert.ok(!bank.hits.some(h=>h.path==='/transfer'),'no action from the first moment after sign-in');
     assert.match(bank.hits.at(-1).query,/FromDate=20261201/);
   });
 });
@@ -34,7 +35,7 @@ for(const [outcome,code] of [['renew','password_change_required'],['rejected','l
     await withBank({outcome},async(bank,browser)=>{
       await assert.rejects(readDiscountOperations({browser,credentials,fromDate:'20261201',origin:bank.origin,timeoutMs:3000}),e=>e.code===code);
       assert.equal(bank.hits.filter(h=>h.path==='/signin').length,1);
-      assert.ok(!bank.hits.some(h=>h.path.startsWith('/Titan/')));
+      assert.ok(!bank.hits.some(h=>h.path.startsWith('/Titan/')||h.path==='/transfer'));
     });
   });
 }
@@ -49,6 +50,18 @@ test('request guard',()=>{
   assert.equal(g('https://start.telebank.co.il.evil.example/','GET',PHASES.LOGIN),false);
   assert.equal(g('http://start.telebank.co.il/','GET',PHASES.LOGIN),false);
   assert.equal(g(read,'GET','other'),false);
+});
+test('a sign-in that finished before polling started is recognised',async()=>{
+  const page={url:()=>DISCOUNT_ORIGIN+'/apollo/retail2/#/MY_ACCOUNT_HOMEPAGE',$eval:async()=>false};
+  assert.equal(await waitForLogin(page,DISCOUNT_ORIGIN,1000,DISCOUNT_ORIGIN+'/login/#/LOGIN_PAGE'),'signed_in');
+});
+test('the guard only ever becomes stricter',()=>{
+  const n=(p,path)=>phaseAfterNavigation(p,DISCOUNT_ORIGIN+path,DISCOUNT_ORIGIN);
+  assert.equal(n(PHASES.LOGIN,'/apollo/retail2/'),PHASES.READ);
+  assert.equal(n(PHASES.LOGIN,'/apollo/core/x.html'),PHASES.LANDING);
+  assert.equal(n(PHASES.LANDING,'/login/'),PHASES.LANDING);
+  assert.equal(n(PHASES.READ,'/login/'),PHASES.READ);
+  assert.equal(isAllowedRequest({url:DISCOUNT_ORIGIN+'/x',method:'POST',phase:PHASES.LANDING,origin:DISCOUNT_ORIGIN}),false);
 });
 test('sign-in result is never guessed',()=>{
   const o=DISCOUNT_ORIGIN;

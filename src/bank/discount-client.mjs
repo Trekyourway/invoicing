@@ -1,10 +1,13 @@
 // Read-only Discount Bank client. Login selectors and data endpoints are adapted from
 // israeli-bank-scrapers (MIT, see THIRD_PARTY_NOTICES.md); the rest is ours.
 import {BankReaderError} from './errors.mjs';
-import {PHASES,isAllowedRequest} from './request-guard.mjs';
+import {PHASES,isAllowedRequest,phaseAfterNavigation} from './request-guard.mjs';
 
 export const DISCOUNT_ORIGIN='https://start.telebank.co.il';
 const SIGNED_IN=/\/apollo\/retail\d*\/(#\/MY_ACCOUNT_HOMEPAGE)?$/;
+// Never reaches the bank: answered by us with an empty page, so no site script is alive
+// while reading, or while closing, when Chrome drops the request guard before the page.
+const INERT='/yourway-reader-blank';
 const LOBBY='/apollo/core/templates/lobby/masterPage.html#/';
 
 export function loginState(href,origin,errorVisible=false){
@@ -22,13 +25,24 @@ export async function readDiscountOperations({browser,credentials,fromDate,origi
   if(!id||!password||!code)throw new BankReaderError('credentials_missing');
   if(!validDate(fromDate))throw new BankReaderError('invalid_from_date');
   const context=await browser.createBrowserContext();
-  let phase=PHASES.LOGIN;
+  let page;
+  let phase=PHASES.LOGIN,sent=false;
   try{
-    const page=await context.newPage();
+    page=await context.newPage();
+    await page.setBypassServiceWorker(true);
     page.setDefaultTimeout(timeoutMs);
     await page.setRequestInterception(true);
     page.on('request',r=>{
-      const ok=isAllowedRequest({url:r.url(),method:r.method(),phase,origin});
+      if(r.url()===origin+INERT){
+        phase=PHASES.READ;
+        r.respond({status:200,contentType:'text/html',body:''}).catch(()=>{});
+        return;
+      }
+      let ok=isAllowedRequest({url:r.url(),method:r.method(),phase,origin});
+      if(ok&&sent&&r.isNavigationRequest()&&r.frame()===page.mainFrame()){
+        phase=phaseAfterNavigation(phase,r.url(),origin);
+        if(phase!==PHASES.LOGIN)ok=r.method()==='GET';
+      }
       (ok?r.continue():r.abort('blockedbyclient')).catch(()=>{});
     });
     page.on('dialog',d=>d.dismiss().catch(()=>{}));
@@ -37,15 +51,17 @@ export async function readDiscountOperations({browser,credentials,fromDate,origi
       await page.waitForSelector('#tzId',{visible:true});
     }catch{throw new BankReaderError('login_page_unavailable');}
     // One attempt only, never a retry: repeated failures can lock the owner's account.
+    const startUrl=page.url();
     try{
       await page.type('#tzId',id);
       await page.type('#tzPassword',password);
       await page.type('#aidnum',code);
+      sent=true;
       await page.click('.sendBtn');
     }catch{throw new BankReaderError('login_form_changed');}
-    const state=await waitForLogin(page,origin,timeoutMs);
+    const state=await waitForLogin(page,origin,timeoutMs,startUrl);
     if(state!=='signed_in')throw new BankReaderError(state);
-    phase=PHASES.READ;
+    await enterInertPage(page,origin);
 
     const info=await getJson(page,origin+'/Titan/gatewayAPI/userAccountsData');
     const accounts=info?.UserAccountsData?.UserAccounts?.map(a=>String(a?.NewAccountInfo?.AccountID??''));
@@ -60,18 +76,25 @@ export async function readDiscountOperations({browser,credentials,fromDate,origi
       result.push({accountTail:account.slice(-3),operations:entries});
     }
     return result;
-  }finally{await context.close().catch(()=>{});}
+  }finally{
+    // If the page cannot be emptied, kill Chrome outright rather than close it politely.
+    try{if(page)await enterInertPage(page,origin);await context.close();}
+    catch{browser.process()?.kill('SIGKILL');}
+  }
+}
+async function enterInertPage(page,origin){
+  if(page.url()===origin+INERT)return;
+  try{await page.goto(origin+INERT,{waitUntil:'domcontentloaded',timeout:10000});}
+  catch{throw new BankReaderError('safe_page_failed');}
 }
 
-async function waitForLogin(page,origin,timeoutMs){
+// startUrl is taken before the click: the bank may move on before the click returns.
+export async function waitForLogin(page,origin,timeoutMs,startUrl){
   const end=Date.now()+timeoutMs;
-  let submitted=false;
-  const startUrl=page.url();
   while(Date.now()<end){
     let errorVisible=false;
     try{errorVisible=await page.$eval('#general-error',e=>Boolean(e.offsetParent&&e.textContent.trim()));}catch{}
-    if(page.url()!==startUrl)submitted=true;
-    if(submitted||errorVisible){
+    if(page.url()!==startUrl||errorVisible){
       const s=loginState(page.url(),origin,errorVisible);
       if(s!=='waiting')return s==='elsewhere'?'unexpected_redirect':s;
     }

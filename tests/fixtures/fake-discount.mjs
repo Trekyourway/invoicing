@@ -15,8 +15,8 @@ export async function startFakeBank({outcome='ok',operations=[],future=[]}={}){
         document.querySelector('.sendBtn').onclick=async()=>{await fetch('/signin',{method:'POST',body:JSON.stringify([tzId.value,tzPassword.value,aidnum.value])});location.href=${JSON.stringify(target)};}</script>`);
       if(u.pathname==='/signin'){s.setHeader('set-cookie','s=1; HttpOnly');return json({});}
       // The signed-in page itself tries to send an action, as a hostile script would.
-      if(u.pathname.startsWith('/apollo/retail'))return html(`home<script>setInterval(()=>fetch('/transfer',{method:'POST'}).catch(()=>{}),100)</script>`);
-      if(u.pathname.startsWith('/apollo/'))return html('lobby');
+      if(u.pathname.startsWith('/apollo/retail'))return html(`home<script>const act=()=>fetch('/transfer',{method:'POST'}).catch(()=>{});act();setInterval(act,20)</script>`);
+      if(u.pathname.startsWith('/apollo/'))return html(`lobby<script>fetch('/transfer',{method:'POST'}).catch(()=>{})</script>`);
       if(!signed){s.statusCode=401;return s.end();}
       if(u.pathname==='/Titan/gatewayAPI/userAccountsData')return json({UserAccountsData:{UserAccounts:[{NewAccountInfo:{AccountID:'0099887766'}}]}});
       if(u.pathname.startsWith('/Titan/gatewayAPI/lastTransactions/'))return json({CurrentAccountLastTransactions:{CurrentAccountInfo:{AccountBalance:123456},OperationEntry:operations,FutureTransactionsBlock:{FutureTransactionEntry:future}}});
