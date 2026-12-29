@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {assertMayRunUnattended} from '../src/bank/previous-run.mjs';
 import {launch} from 'puppeteer-core';
 import {startFakeBank,op} from './fixtures/fake-discount.mjs';
 import {readDiscountOperations,waitForLogin,loginState,DISCOUNT_ORIGIN} from '../src/bank/discount-client.mjs';
@@ -74,10 +76,10 @@ test('changed bank format stops instead of dropping money silently',()=>{
   assert.throws(x(op('20261301',5,1,'x')),/transactions_format_changed/);
   assert.throws(x({...op('20261201',5,1,'x'),OperationAmount:'5'}),/transactions_format_changed/);
 });
-const env={GITHUB_REPOSITORY:'Trekyourway/invoicing',GITHUB_REF:'refs/heads/main',BANK_READER_ACCESS:'INFO_ONLY_CONFIRMED',DISCOUNT_INFO_ID:'1',DISCOUNT_INFO_PASSWORD:'2',DISCOUNT_INFO_CODE:'3'};
-test('gates: info-only confirmation, trusted branch and credentials are all required',()=>{
-  assert.equal(readerConfig(env,Date.parse('2026-12-29T00:00:00Z')).fromDate,'20261215');
-  for(const [k,v,code] of [['BANK_READER_ACCESS','', 'info_only_access_not_confirmed'],['GITHUB_REF','refs/heads/x','untrusted_repository_ref'],['DISCOUNT_INFO_CODE','','credentials_missing'],['BANK_READER_MODE','issue','invalid_mode'],['BANK_READER_MODE','preview','preview_key_missing'],['BANK_READER_DAYS','999','invalid_days']])
+const env={GITHUB_REPOSITORY:'Trekyourway/invoicing',GITHUB_REF:'refs/heads/main',DISCOUNT_ID:'1',DISCOUNT_PASSWORD:'2',DISCOUNT_CODE:'3'};
+test('gates: trusted branch and credentials are all required',()=>{
+  assert.equal(readerConfig(env,{now:Date.parse('2026-12-29T00:00:00Z')}).fromDate,'20261215');
+  for(const [k,v,code] of [['GITHUB_REF','refs/heads/x','untrusted_repository_ref'],['DISCOUNT_CODE','','credentials_missing'],['BANK_READER_MODE','issue','invalid_mode'],['BANK_READER_MODE','preview','preview_key_missing'],['BANK_READER_DAYS','999','invalid_days']])
     assert.throws(()=>readerConfig({...env,[k]:v}),e=>e.code===code);
 });
 test('public output holds no bank data; the preview opens only with its private key',async()=>{
@@ -92,10 +94,21 @@ test('public output holds no bank data; the preview opens only with its private 
   assert.throws(()=>sealForReader({},'nope'));
   assert.equal(publicCode(new Error('password=secret')),'unexpected_failure');
 });
-test('the reader cannot issue receipts and has no schedule',async()=>{
+test('after a failure the schedule stays stopped until a person runs it',async()=>{
+  const run=(event,reply)=>assertMayRunUnattended({event,repo:'o/r',token:'t',fetchFn:async()=>reply});
+  const last=c=>({ok:true,json:async()=>({workflow_runs:c?[{conclusion:c}]:[]})});
+  await run('schedule',last('success'));await run('schedule',last(null));await run('workflow_dispatch',last('failure'));
+  for(const c of ['failure','timed_out','cancelled'])await assert.rejects(run('schedule',last(c)),/stopped_after_previous_failure/);
+  await assert.rejects(run('schedule',{ok:false}),/previous_run_unknown/);
+});
+test('without stored credentials the run does nothing',()=>{
+  const r=spawnSync(process.execPath,['src/bank-reader-once.mjs'],{cwd:new URL('..',import.meta.url),env:{PATH:process.env.PATH,DISCOUNT_ID:'1'},encoding:'utf8'});
+  assert.equal(r.status,0);assert.match(r.stdout,/NOT_CONFIGURED/);
+});
+test('the reader cannot issue receipts',async()=>{
   const at=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
   for(const f of ['src/bank-reader-once.mjs','src/bank/run.mjs','src/bank/matching.mjs','src/bank/discount-client.mjs'])
     assert.doesNotMatch(await at(f),/hyp\.mjs|createDoc|receipt-issue|receipt-executor/);
   const wf=await at('.github/workflows/bank-reader.yml');
-  assert.doesNotMatch(wf,/schedule:|HYP_|contents: write/);
+  assert.doesNotMatch(wf,/HYP_|: write/);
 });
