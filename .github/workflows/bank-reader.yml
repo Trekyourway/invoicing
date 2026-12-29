@@ -1,0 +1,51 @@
+name: Read incoming bank credits (view only, issues nothing)
+# Manual on purpose. No schedule until one supervised run against the real account succeeded.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check = sign in and read, output nothing. preview = also save an encrypted file'
+        type: choice
+        options: [check, preview]
+        default: check
+      days:
+        description: 'How many days back (1-60)'
+        default: '14'
+      public_key_b64:
+        description: 'One-time public key for preview'
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: yourway-bank-reader
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'Trekyourway/invoicing' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read credits
+        env:
+          BANK_READER_ACCESS: ${{ vars.BANK_READER_ACCESS }}
+          BANK_READER_MODE: ${{ inputs.mode }}
+          BANK_READER_DAYS: ${{ inputs.days }}
+          BANK_READER_PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
+          DISCOUNT_INFO_ID: ${{ secrets.DISCOUNT_INFO_ID }}
+          DISCOUNT_INFO_PASSWORD: ${{ secrets.DISCOUNT_INFO_PASSWORD }}
+          DISCOUNT_INFO_CODE: ${{ secrets.DISCOUNT_INFO_CODE }}
+        run: node src/bank-reader-once.mjs
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.mode == 'preview'
+        with:
+          name: encrypted-bank-readback
+          path: bank-readbacks/*.enc.json
+          if-no-files-found: error
+          retention-days: 1
