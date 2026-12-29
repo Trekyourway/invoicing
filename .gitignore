@@ -8,3 +8,4 @@ receipt_private.pem
 receipt_private_key_for_github_secret.txt
 node_modules/
 .DS_Store
+bank-readbacks/
